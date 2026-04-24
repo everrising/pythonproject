@@ -4,6 +4,101 @@ from PIL import Image
 from pathlib import Path
 from typing import List, Tuple, Optional
 
+# ==========================================
+# 修复 transformers 5.x 兼容性问题
+# 在 transformers 5.x 中，CLIPModel.get_image_features() 返回的是
+# BaseModelOutputWithPooling 对象而不是 Tensor，这会导致 GeoCLIP 出错
+# 这里我们使用 monkey patch 来修复这个问题
+# ==========================================
+
+def _apply_transformers_compatibility_patch():
+    """
+    应用 transformers 5.x 兼容性补丁
+    """
+    try:
+        import transformers
+        from packaging import version
+        
+        # 检查 transformers 版本
+        transformers_version = version.parse(transformers.__version__)
+        version_5_plus = transformers_version >= version.parse("5.0.0")
+        
+        if version_5_plus:
+            print(f"检测到 transformers {transformers.__version__} (5.x 版本)，正在应用兼容性补丁...")
+            
+            # 保存原始方法
+            original_get_image_features = None
+            original_get_text_features = None
+            
+            try:
+                from transformers import CLIPModel
+                
+                # 保存原始方法
+                original_get_image_features = CLIPModel.get_image_features
+                original_get_text_features = CLIPModel.get_text_features
+                
+                # 定义新的 get_image_features 方法
+                def patched_get_image_features(self, *args, **kwargs):
+                    """
+                    修复后的 get_image_features 方法
+                    在 transformers 5.x 中返回 BaseModelOutputWithPooling
+                    我们需要提取 pooler_output 来保持向后兼容
+                    """
+                    output = original_get_image_features(self, *args, **kwargs)
+                    
+                    # 如果输出不是 Tensor，尝试提取 pooler_output
+                    if not isinstance(output, torch.Tensor):
+                        if hasattr(output, 'pooler_output'):
+                            output = output.pooler_output
+                        elif hasattr(output, 'last_hidden_state'):
+                            # 如果没有 pooler_output，尝试使用 last_hidden_state 的第一个 token
+                            output = output.last_hidden_state[:, 0, :]
+                    
+                    return output
+                
+                # 定义新的 get_text_features 方法
+                def patched_get_text_features(self, *args, **kwargs):
+                    """
+                    修复后的 get_text_features 方法
+                    """
+                    output = original_get_text_features(self, *args, **kwargs)
+                    
+                    # 如果输出不是 Tensor，尝试提取 pooler_output
+                    if not isinstance(output, torch.Tensor):
+                        if hasattr(output, 'pooler_output'):
+                            output = output.pooler_output
+                        elif hasattr(output, 'last_hidden_state'):
+                            # 如果没有 pooler_output，尝试使用 last_hidden_state 的第一个 token
+                            output = output.last_hidden_state[:, 0, :]
+                    
+                    return output
+                
+                # 应用补丁
+                CLIPModel.get_image_features = patched_get_image_features
+                CLIPModel.get_text_features = patched_get_text_features
+                
+                print("✓ transformers 5.x 兼容性补丁已应用")
+                
+            except ImportError:
+                # 如果 CLIPModel 不可用，跳过补丁
+                pass
+            except Exception as e:
+                print(f"⚠ 应用 transformers 兼容性补丁时出错: {e}")
+                print("  程序将继续运行，但可能会遇到兼容性问题。")
+                
+        else:
+            print(f"检测到 transformers {transformers.__version__} (4.x 版本)，无需应用补丁")
+            
+    except ImportError:
+        # 如果 transformers 不可用，跳过补丁
+        pass
+    except Exception as e:
+        print(f"⚠ 检查 transformers 版本时出错: {e}")
+
+# 应用兼容性补丁
+_apply_transformers_compatibility_patch()
+
+# 现在导入 GeoCLIP
 try:
     from geoclip import GeoCLIP
     GEOCLIP_AVAILABLE = True
@@ -266,21 +361,79 @@ class PhotoLocator:
         
         try:
             with torch.no_grad():
-                top_pred_gps, top_pred_prob = self.model.predict(image_path, top_k=top_k)
+                # 尝试调用 model.predict()
+                result = self.model.predict(image_path, top_k=top_k)
+                
+                # 检查返回值类型
+                if isinstance(result, tuple) and len(result) == 2:
+                    top_pred_gps, top_pred_prob = result
+                else:
+                    raise ValueError(f"model.predict() 返回了意外的类型: {type(result)}")
+                
+                # 调试信息：检查返回值的类型
+                print(f"  top_pred_gps 类型: {type(top_pred_gps)}")
+                print(f"  top_pred_prob 类型: {type(top_pred_prob)}")
+                
+                # 如果 top_pred_gps 是 BaseModelOutputWithPooling 类型，尝试提取 pooler_output
+                if hasattr(top_pred_gps, 'pooler_output'):
+                    print("  检测到 BaseModelOutputWithPooling 类型，尝试提取 pooler_output...")
+                    # 这可能不是正确的处理方式，因为我们期望的是 GPS 坐标
+                    # 这种情况可能是 GeoCLIP 内部的问题
+                    # 让我们尝试另一种方式 - 直接使用图像编码器
+                    raise ValueError("GeoCLIP 返回了意外的输出格式。这可能是库的版本兼容性问题。")
+                
         except Exception as e:
             print(f"预测出错: {e}")
+            import traceback
+            traceback.print_exc()
             raise
         
         results = []
         for i in range(top_k):
-            lat, lon = top_pred_gps[i]
-            prob = top_pred_prob[i]
-            
-            location = self._gps_to_location(lat.item(), lon.item())
-            location["probability"] = prob.item()
-            location["rank"] = i + 1
-            
-            results.append(location)
+            try:
+                # 处理 top_pred_gps
+                gps_item = top_pred_gps[i]
+                
+                # 如果 gps_item 是张量，直接使用
+                if isinstance(gps_item, torch.Tensor):
+                    if gps_item.dim() == 0:  # 标量
+                        # 这种情况不太可能，因为 GPS 坐标应该是 (lat, lon) 对
+                        raise ValueError(f"意外的张量形状: {gps_item.shape}")
+                    elif gps_item.dim() == 1 and gps_item.shape[0] == 2:
+                        lat, lon = gps_item[0].item(), gps_item[1].item()
+                    else:
+                        raise ValueError(f"意外的张量形状: {gps_item.shape}")
+                elif isinstance(gps_item, (list, tuple)) and len(gps_item) == 2:
+                    # 如果是列表或元组，直接解包
+                    lat, lon = gps_item
+                    # 转换为浮点数（如果需要）
+                    if hasattr(lat, 'item'):
+                        lat = lat.item()
+                    if hasattr(lon, 'item'):
+                        lon = lon.item()
+                else:
+                    raise ValueError(f"意外的 GPS 坐标类型: {type(gps_item)}")
+                
+                # 处理 top_pred_prob
+                prob_item = top_pred_prob[i]
+                if isinstance(prob_item, torch.Tensor):
+                    prob = prob_item.item()
+                else:
+                    prob = float(prob_item)
+                
+                # 转换为位置信息
+                location = self._gps_to_location(float(lat), float(lon))
+                location["probability"] = prob
+                location["rank"] = i + 1
+                
+                results.append(location)
+                
+            except Exception as e:
+                print(f"处理预测结果 {i+1} 时出错: {e}")
+                import traceback
+                traceback.print_exc()
+                # 继续处理下一个预测结果
+                continue
         
         return results
     
