@@ -12,13 +12,18 @@
 
 ## 技术栈
 
-| 技术/库 | 用途 | 版本要求 |
-|---------|------|---------|
-| PyTorch | 深度学习框架 | >=1.9.0 |
-| GeoCLIP | 图像地理定位模型 | >=1.0.0 |
-| reverse-geocoder-whl | 反向地理编码 | >=1.5.0 |
-| Pillow | 图像处理 | >=8.0.0 |
-| NumPy | 数值计算 | >=1.19.0 |
+| 技术/库 | 用途 | 版本要求 | 说明 |
+|---------|------|---------|------|
+| PyTorch | 深度学习框架 | >=1.9.0 | 必需 |
+| GeoCLIP | 图像地理定位模型 | >=1.0.0 | 必需 |
+| reverse_geocoder | 反向地理编码（首选） | >=1.5.0 | 离线，纯 Python，推荐 |
+| geopy | 反向地理编码（备选） | >=2.0.0 | 在线服务，需要网络 |
+| Pillow | 图像处理 | >=8.0.0 | 必需 |
+| NumPy | 数值计算 | >=1.19.0 | 必需 |
+
+**反向地理编码后端说明**：
+- 程序会自动检测并使用可用的后端，优先级为：`reverse_geocoder_whl` > `reverse_geocoder` > `geopy`
+- 如果都不可用，程序仍可运行，但只能显示 GPS 坐标，无法显示国家/城市名称
 
 ## 安装指南
 
@@ -37,11 +42,21 @@ pip install -r requirements.txt
 或者手动安装各个依赖：
 
 ```bash
-pip install torch>=1.9.0 torchvision>=0.10.0 pillow>=8.0.0
-pip install geoclip>=1.0.0 reverse-geocoder-whl>=1.5.0 numpy>=1.19.0
+# 核心依赖（必需）
+pip install torch>=1.9.0 torchvision>=0.10.0 pillow>=8.0.0 numpy>=1.19.0
+pip install geoclip>=1.0.0
+
+# 反向地理编码（推荐安装至少一个）
+# 选项1：reverse_geocoder（离线，纯 Python，推荐）
+pip install reverse_geocoder>=1.5.0
+
+# 选项2：geopy（在线服务，需要网络）
+pip install geopy>=2.0.0
 ```
 
-**注意**：首次运行时会自动下载 GeoCLIP 模型权重（约 337MB），请确保网络连接正常。
+**注意**：
+1. 首次运行时会自动下载 GeoCLIP 模型权重（约 337MB），请确保网络连接正常。
+2. 建议安装 `reverse_geocoder`（纯 Python，无需编译，离线可用）。
 
 ## 使用方法
 
@@ -185,7 +200,10 @@ PyTorch 版本: 2.2.0
    - 支持常见图片格式（JPG, PNG, BMP, GIF, WebP）
    - 图片尺寸建议不小于 224x224 像素
 
-5. **离线运行**：反向地理编码功能（GPS 转地名）是离线的，无需网络连接。但模型首次下载需要网络。
+5. **反向地理编码后端选择**：
+   - `reverse_geocoder`：离线运行，纯 Python，无需编译，推荐使用
+   - `geopy`：在线服务，需要网络，数据更新但可能较慢
+   - 如果都不可用，程序仍可运行，但只能显示 GPS 坐标
 
 ## 性能参考
 
@@ -193,6 +211,10 @@ PyTorch 版本: 2.2.0
 |---------|-----------------|
 | GPU (RTX 3090) | ~0.1-0.2 秒 |
 | CPU (Intel i7) | ~0.5-1 秒 |
+
+**反向地理编码速度比较**：
+- `reverse_geocoder`：离线，极快（毫秒级）
+- `geopy`：在线，较慢（取决于网络，通常 1-3 秒/次）
 
 ## 常见问题
 
@@ -219,6 +241,22 @@ print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No GPU")
 全球 258 个国家和地区，包括：
 - 中国、美国、日本、韩国等主要国家
 - 欧洲、美洲、非洲、大洋洲等地区
+
+### Q5: 为什么安装时出现 "Microsoft Visual C++ 14.0 or greater is required" 错误？
+
+这是因为旧版本使用了 `reverse-geocoder-whl` 包，它需要编译 C 扩展。
+
+**解决方案**：
+1. 我们已将依赖更新为 `reverse_geocoder`（纯 Python 版本，无需编译）
+2. 运行 `pip install -r requirements.txt` 即可
+3. 如果仍有问题，可以单独安装：`pip install reverse_geocoder` 或 `pip install geopy`
+
+### Q6: 可以离线使用吗？
+
+是的，如果安装了 `reverse_geocoder` 包：
+- GeoCLIP 模型首次下载后可以离线使用
+- `reverse_geocoder` 是离线的，无需网络
+- 只有 `geopy` 需要网络连接
 
 ## 项目结构
 

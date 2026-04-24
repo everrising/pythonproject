@@ -42,7 +42,7 @@ def demo_single_image():
     except ImportError as e:
         print(f"\n错误: {e}")
         print("\n请先安装依赖:")
-        print("  pip install geoclip reverse-geocoder-whl pillow torch")
+        print("  pip install geoclip reverse_geocoder geopy pillow torch")
     except Exception as e:
         print(f"发生错误: {e}")
 
@@ -91,9 +91,10 @@ def show_info():
    - 适合边缘设备部署
    - 首次运行时会自动下载模型权重
 
-2. 反向地理编码: reverse-geocoder-whl
-   - 离线运行，无需网络
-   - 将 GPS 坐标转换为国家/城市/行政区域信息
+2. 反向地理编码: 支持多种后端（自动选择）
+   - reverse_geocoder: 离线运行，纯 Python，无需编译，推荐使用
+   - geopy: 在线服务，需要网络，数据更新
+   - 如果都不可用，程序仍可运行，但只能显示 GPS 坐标
    - 支持全球 258 个国家和地区
 
 【输出格式】
@@ -115,6 +116,7 @@ def show_info():
 - 首次运行会下载 GeoCLIP 模型权重 (约 337MB)
 - 建议使用 GPU 加速 (CUDA)
 - 模型预测具有不确定性，仅供参考
+- 推荐安装 reverse_geocoder（纯 Python，无需编译）
     """)
     print("=" * 60)
 
