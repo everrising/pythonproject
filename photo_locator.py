@@ -4,6 +4,101 @@ from PIL import Image
 from pathlib import Path
 from typing import List, Tuple, Optional
 
+# ==========================================
+# 修复 transformers 5.x 兼容性问题
+# 在 transformers 5.x 中，CLIPModel.get_image_features() 返回的是
+# BaseModelOutputWithPooling 对象而不是 Tensor，这会导致 GeoCLIP 出错
+# 这里我们使用 monkey patch 来修复这个问题
+# ==========================================
+
+def _apply_transformers_compatibility_patch():
+    """
+    应用 transformers 5.x 兼容性补丁
+    """
+    try:
+        import transformers
+        from packaging import version
+        
+        # 检查 transformers 版本
+        transformers_version = version.parse(transformers.__version__)
+        version_5_plus = transformers_version >= version.parse("5.0.0")
+        
+        if version_5_plus:
+            print(f"检测到 transformers {transformers.__version__} (5.x 版本)，正在应用兼容性补丁...")
+            
+            # 保存原始方法
+            original_get_image_features = None
+            original_get_text_features = None
+            
+            try:
+                from transformers import CLIPModel
+                
+                # 保存原始方法
+                original_get_image_features = CLIPModel.get_image_features
+                original_get_text_features = CLIPModel.get_text_features
+                
+                # 定义新的 get_image_features 方法
+                def patched_get_image_features(self, *args, **kwargs):
+                    """
+                    修复后的 get_image_features 方法
+                    在 transformers 5.x 中返回 BaseModelOutputWithPooling
+                    我们需要提取 pooler_output 来保持向后兼容
+                    """
+                    output = original_get_image_features(self, *args, **kwargs)
+                    
+                    # 如果输出不是 Tensor，尝试提取 pooler_output
+                    if not isinstance(output, torch.Tensor):
+                        if hasattr(output, 'pooler_output'):
+                            output = output.pooler_output
+                        elif hasattr(output, 'last_hidden_state'):
+                            # 如果没有 pooler_output，尝试使用 last_hidden_state 的第一个 token
+                            output = output.last_hidden_state[:, 0, :]
+                    
+                    return output
+                
+                # 定义新的 get_text_features 方法
+                def patched_get_text_features(self, *args, **kwargs):
+                    """
+                    修复后的 get_text_features 方法
+                    """
+                    output = original_get_text_features(self, *args, **kwargs)
+                    
+                    # 如果输出不是 Tensor，尝试提取 pooler_output
+                    if not isinstance(output, torch.Tensor):
+                        if hasattr(output, 'pooler_output'):
+                            output = output.pooler_output
+                        elif hasattr(output, 'last_hidden_state'):
+                            # 如果没有 pooler_output，尝试使用 last_hidden_state 的第一个 token
+                            output = output.last_hidden_state[:, 0, :]
+                    
+                    return output
+                
+                # 应用补丁
+                CLIPModel.get_image_features = patched_get_image_features
+                CLIPModel.get_text_features = patched_get_text_features
+                
+                print("✓ transformers 5.x 兼容性补丁已应用")
+                
+            except ImportError:
+                # 如果 CLIPModel 不可用，跳过补丁
+                pass
+            except Exception as e:
+                print(f"⚠ 应用 transformers 兼容性补丁时出错: {e}")
+                print("  程序将继续运行，但可能会遇到兼容性问题。")
+                
+        else:
+            print(f"检测到 transformers {transformers.__version__} (4.x 版本)，无需应用补丁")
+            
+    except ImportError:
+        # 如果 transformers 不可用，跳过补丁
+        pass
+    except Exception as e:
+        print(f"⚠ 检查 transformers 版本时出错: {e}")
+
+# 应用兼容性补丁
+_apply_transformers_compatibility_patch()
+
+# 现在导入 GeoCLIP
 try:
     from geoclip import GeoCLIP
     GEOCLIP_AVAILABLE = True
@@ -11,12 +106,48 @@ except ImportError:
     GEOCLIP_AVAILABLE = False
     print("Warning: geoclip not installed. Run 'pip install geoclip' to install.")
 
+GEOCODER_BACKEND = None
+GEOCODER_AVAILABLE = False
+
+# 尝试多种反向地理编码后端
+# 优先级: reverse_geocoder_whl > reverse_geocoder > geopy
+
+# 1. 尝试 reverse_geocoder_whl（需要编译，最快）
 try:
     import reverse_geocoder_whl as rg
-    REVERSE_GEOCODER_AVAILABLE = True
+    GEOCODER_BACKEND = "reverse_geocoder_whl"
+    GEOCODER_AVAILABLE = True
+    print("✓ 使用 reverse_geocoder_whl 作为地理编码后端（离线，最快）")
 except ImportError:
-    REVERSE_GEOCODER_AVAILABLE = False
-    print("Warning: reverse-geocoder-whl not installed. Run 'pip install reverse-geocoder-whl' to install.")
+    pass
+
+# 2. 尝试 reverse_geocoder（纯 Python，离线）
+if not GEOCODER_AVAILABLE:
+    try:
+        import reverse_geocoder as rg
+        GEOCODER_BACKEND = "reverse_geocoder"
+        GEOCODER_AVAILABLE = True
+        print("✓ 使用 reverse_geocoder 作为地理编码后端（离线，纯 Python）")
+    except ImportError:
+        pass
+
+# 3. 尝试 geopy（需要网络，在线服务）
+if not GEOCODER_AVAILABLE:
+    try:
+        from geopy.geocoders import Nominatim
+        GEOCODER_BACKEND = "geopy"
+        GEOCODER_AVAILABLE = True
+        print("✓ 使用 geopy 作为地理编码后端（需要网络）")
+        geolocator = Nominatim(user_agent="photo_locator")
+    except ImportError:
+        pass
+
+# 如果都不可用，打印警告
+if not GEOCODER_AVAILABLE:
+    print("警告: 未找到可用的反向地理编码库。")
+    print("   - 推荐安装: pip install reverse_geocoder（离线，纯 Python）")
+    print("   - 或者: pip install geopy（需要网络）")
+    print("   - 程序将继续运行，但只能显示 GPS 坐标，无法显示国家/城市名称。")
 
 
 class PhotoLocator:
@@ -139,7 +270,7 @@ class PhotoLocator:
         Returns:
             包含国家、城市、行政区域信息的字典
         """
-        if not REVERSE_GEOCODER_AVAILABLE:
+        if not GEOCODER_AVAILABLE:
             return {
                 "country": "未知",
                 "country_code": "??",
@@ -151,23 +282,54 @@ class PhotoLocator:
             }
         
         try:
-            coordinates = (lat, lon)
-            results = rg.search([coordinates])
-            
-            if results and len(results) > 0:
-                result = results[0]
-                country_code = result.get('cc', '??')
-                country = self.COUNTRY_NAMES.get(country_code, result.get('name', '未知'))
+            # 根据不同的后端使用不同的方法
+            if GEOCODER_BACKEND in ["reverse_geocoder_whl", "reverse_geocoder"]:
+                coordinates = (lat, lon)
+                results = rg.search([coordinates])
                 
-                return {
-                    "country": country,
-                    "country_code": country_code,
-                    "city": result.get('name', '未知'),
-                    "admin1": result.get('admin1', '未知'),
-                    "admin2": result.get('admin2', '未知'),
-                    "latitude": float(result.get('lat', lat)),
-                    "longitude": float(result.get('lon', lon))
-                }
+                if results and len(results) > 0:
+                    result = results[0]
+                    country_code = result.get('cc', '??')
+                    country = self.COUNTRY_NAMES.get(country_code, result.get('name', '未知'))
+                    
+                    return {
+                        "country": country,
+                        "country_code": country_code,
+                        "city": result.get('name', '未知'),
+                        "admin1": result.get('admin1', '未知'),
+                        "admin2": result.get('admin2', '未知'),
+                        "latitude": float(result.get('lat', lat)),
+                        "longitude": float(result.get('lon', lon))
+                    }
+            
+            elif GEOCODER_BACKEND == "geopy":
+                # 使用 geopy 的 Nominatim 服务
+                location = geolocator.reverse(f"{lat}, {lon}", exactly_one=True, language='zh-CN')
+                
+                if location:
+                    address = location.raw.get('address', {})
+                    
+                    # 从地址信息中提取国家、城市等
+                    country = address.get('country', '未知')
+                    country_code = address.get('country_code', '??').upper() if address.get('country_code') else '??'
+                    
+                    # 尝试获取城市信息
+                    city = address.get('city', address.get('town', address.get('village', address.get('county', '未知'))))
+                    
+                    # 尝试获取行政区域
+                    admin1 = address.get('state', address.get('province', '未知'))
+                    admin2 = address.get('county', address.get('district', '未知'))
+                    
+                    return {
+                        "country": country,
+                        "country_code": country_code,
+                        "city": city,
+                        "admin1": admin1,
+                        "admin2": admin2,
+                        "latitude": lat,
+                        "longitude": lon
+                    }
+                    
         except Exception as e:
             print(f"反向地理编码出错: {e}")
         
@@ -199,21 +361,79 @@ class PhotoLocator:
         
         try:
             with torch.no_grad():
-                top_pred_gps, top_pred_prob = self.model.predict(image_path, top_k=top_k)
+                # 尝试调用 model.predict()
+                result = self.model.predict(image_path, top_k=top_k)
+                
+                # 检查返回值类型
+                if isinstance(result, tuple) and len(result) == 2:
+                    top_pred_gps, top_pred_prob = result
+                else:
+                    raise ValueError(f"model.predict() 返回了意外的类型: {type(result)}")
+                
+                # 调试信息：检查返回值的类型
+                print(f"  top_pred_gps 类型: {type(top_pred_gps)}")
+                print(f"  top_pred_prob 类型: {type(top_pred_prob)}")
+                
+                # 如果 top_pred_gps 是 BaseModelOutputWithPooling 类型，尝试提取 pooler_output
+                if hasattr(top_pred_gps, 'pooler_output'):
+                    print("  检测到 BaseModelOutputWithPooling 类型，尝试提取 pooler_output...")
+                    # 这可能不是正确的处理方式，因为我们期望的是 GPS 坐标
+                    # 这种情况可能是 GeoCLIP 内部的问题
+                    # 让我们尝试另一种方式 - 直接使用图像编码器
+                    raise ValueError("GeoCLIP 返回了意外的输出格式。这可能是库的版本兼容性问题。")
+                
         except Exception as e:
             print(f"预测出错: {e}")
+            import traceback
+            traceback.print_exc()
             raise
         
         results = []
         for i in range(top_k):
-            lat, lon = top_pred_gps[i]
-            prob = top_pred_prob[i]
-            
-            location = self._gps_to_location(lat.item(), lon.item())
-            location["probability"] = prob.item()
-            location["rank"] = i + 1
-            
-            results.append(location)
+            try:
+                # 处理 top_pred_gps
+                gps_item = top_pred_gps[i]
+                
+                # 如果 gps_item 是张量，直接使用
+                if isinstance(gps_item, torch.Tensor):
+                    if gps_item.dim() == 0:  # 标量
+                        # 这种情况不太可能，因为 GPS 坐标应该是 (lat, lon) 对
+                        raise ValueError(f"意外的张量形状: {gps_item.shape}")
+                    elif gps_item.dim() == 1 and gps_item.shape[0] == 2:
+                        lat, lon = gps_item[0].item(), gps_item[1].item()
+                    else:
+                        raise ValueError(f"意外的张量形状: {gps_item.shape}")
+                elif isinstance(gps_item, (list, tuple)) and len(gps_item) == 2:
+                    # 如果是列表或元组，直接解包
+                    lat, lon = gps_item
+                    # 转换为浮点数（如果需要）
+                    if hasattr(lat, 'item'):
+                        lat = lat.item()
+                    if hasattr(lon, 'item'):
+                        lon = lon.item()
+                else:
+                    raise ValueError(f"意外的 GPS 坐标类型: {type(gps_item)}")
+                
+                # 处理 top_pred_prob
+                prob_item = top_pred_prob[i]
+                if isinstance(prob_item, torch.Tensor):
+                    prob = prob_item.item()
+                else:
+                    prob = float(prob_item)
+                
+                # 转换为位置信息
+                location = self._gps_to_location(float(lat), float(lon))
+                location["probability"] = prob
+                location["rank"] = i + 1
+                
+                results.append(location)
+                
+            except Exception as e:
+                print(f"处理预测结果 {i+1} 时出错: {e}")
+                import traceback
+                traceback.print_exc()
+                # 继续处理下一个预测结果
+                continue
         
         return results
     
