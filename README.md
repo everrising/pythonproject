@@ -1,6 +1,6 @@
 # 照片定位小程序
 
-一个基于 PyTorch 的照片定位小程序，可以根据照片内容预测拍摄位置。
+一个基于 PyTorch 的照片定位小程序，可以根据照片内容预测拍摄位置。实验版。
 
 ## 功能特点
 
@@ -12,21 +12,23 @@
 
 ## 技术栈
 
-| 技术/库 | 用途 | 版本要求 | 说明 |
-|---------|------|---------|------|
-| PyTorch | 深度学习框架 | >=1.9.0 | 必需 |
-| transformers | 模型处理 | >=4.20.0, <5.0.0 | 必需，GeoCLIP 依赖 |
-| GeoCLIP | 图像地理定位模型 | >=1.0.0 | 必需 |
-| reverse_geocoder | 反向地理编码（首选） | >=1.5.0 | 离线，纯 Python，推荐 |
-| geopy | 反向地理编码（备选） | >=2.0.0 | 在线服务，需要网络 |
-| Pillow | 图像处理 | >=8.0.0 | 必需 |
-| NumPy | 数值计算 | >=1.19.0 | 必需 |
+| 技术/库              | 用途         | 版本要求             | 说明             |
+| ----------------- | ---------- | ---------------- | -------------- |
+| PyTorch           | 深度学习框架     | >=1.9.0          | 必需             |
+| transformers      | 模型处理       | >=4.20.0, <5.0.0 | 必需，GeoCLIP 依赖  |
+| GeoCLIP           | 图像地理定位模型   | >=1.0.0          | 必需             |
+| reverse\_geocoder | 反向地理编码（首选） | >=1.5.0          | 离线，纯 Python，推荐 |
+| geopy             | 反向地理编码（备选） | >=2.0.0          | 在线服务，需要网络      |
+| Pillow            | 图像处理       | >=8.0.0          | 必需             |
+| NumPy             | 数值计算       | >=1.19.0         | 必需             |
 
 **反向地理编码后端说明**：
+
 - 程序会自动检测并使用可用的后端，优先级为：`reverse_geocoder_whl` > `reverse_geocoder` > `geopy`
 - 如果都不可用，程序仍可运行，但只能显示 GPS 坐标，无法显示国家/城市名称
 
 **重要：transformers 版本兼容性**：
+
 - 由于 GeoCLIP 库与 transformers 5.x 存在兼容性问题，我们推荐使用 transformers 4.x 版本
 - `requirements.txt` 中已指定版本约束：`transformers>=4.20.0,<5.0.0`
 - 如果您已经安装了 transformers 5.x，程序会自动应用兼容性补丁（monkey patch）
@@ -62,6 +64,7 @@ pip install geopy>=2.0.0
 ```
 
 **注意**：
+
 1. 首次运行时会自动下载 GeoCLIP 模型权重（约 337MB），请确保网络连接正常。
 2. 建议安装 `reverse_geocoder`（纯 Python，无需编译，离线可用）。
 
@@ -182,31 +185,27 @@ PyTorch 版本: 2.2.0
 
 每个预测结果包含以下字段：
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `rank` | int | 预测排名（从 1 开始） |
-| `probability` | float | 置信度（0.0-1.0 之间） |
-| `country` | str | 国家名称 |
-| `country_code` | str | 国家代码（如 CN, US, JP） |
-| `city` | str | 城市名称 |
-| `admin1` | str | 一级行政区域（如省/州） |
-| `admin2` | str | 二级行政区域 |
-| `latitude` | float | 纬度 |
-| `longitude` | float | 经度 |
+| 字段             | 类型    | 说明                 |
+| -------------- | ----- | ------------------ |
+| `rank`         | int   | 预测排名（从 1 开始）       |
+| `probability`  | float | 置信度（0.0-1.0 之间）    |
+| `country`      | str   | 国家名称               |
+| `country_code` | str   | 国家代码（如 CN, US, JP） |
+| `city`         | str   | 城市名称               |
+| `admin1`       | str   | 一级行政区域（如省/州）       |
+| `admin2`       | str   | 二级行政区域             |
+| `latitude`     | float | 纬度                 |
+| `longitude`    | float | 经度                 |
 
 ## 注意事项
 
 1. **模型下载**：首次运行时会自动下载 GeoCLIP 模型权重（约 337MB），请确保网络连接正常且有足够的磁盘空间。
-
 2. **GPU 加速**：建议使用支持 CUDA 的 GPU 以获得更好的性能。如果没有 GPU，程序会自动使用 CPU 运行。
-
 3. **预测精度**：模型预测具有不确定性，置信度越高表示模型越确定。结果仅供参考，不应作为精确定位依据。
-
 4. **图片要求**：
    - 图片内容应包含地理相关的特征（建筑、风景、地标等）
    - 支持常见图片格式（JPG, PNG, BMP, GIF, WebP）
    - 图片尺寸建议不小于 224x224 像素
-
 5. **反向地理编码后端选择**：
    - `reverse_geocoder`：离线运行，纯 Python，无需编译，推荐使用
    - `geopy`：在线服务，需要网络，数据更新但可能较慢
@@ -214,12 +213,13 @@ PyTorch 版本: 2.2.0
 
 ## 性能参考
 
-| 硬件配置 | 单张图片处理时间 |
-|---------|-----------------|
-| GPU (RTX 3090) | ~0.1-0.2 秒 |
-| CPU (Intel i7) | ~0.5-1 秒 |
+| 硬件配置           | 单张图片处理时间    |
+| -------------- | ----------- |
+| GPU (RTX 3090) | \~0.1-0.2 秒 |
+| CPU (Intel i7) | \~0.5-1 秒   |
 
 **反向地理编码速度比较**：
+
 - `reverse_geocoder`：离线，极快（毫秒级）
 - `geopy`：在线，较慢（取决于网络，通常 1-3 秒/次）
 
@@ -246,6 +246,7 @@ print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No GPU")
 ### Q4: 支持哪些国家和地区？
 
 全球 258 个国家和地区，包括：
+
 - 中国、美国、日本、韩国等主要国家
 - 欧洲、美洲、非洲、大洋洲等地区
 
@@ -254,6 +255,7 @@ print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No GPU")
 这是因为旧版本使用了 `reverse-geocoder-whl` 包，它需要编译 C 扩展。
 
 **解决方案**：
+
 1. 我们已将依赖更新为 `reverse_geocoder`（纯 Python 版本，无需编译）
 2. 运行 `pip install -r requirements.txt` 即可
 3. 如果仍有问题，可以单独安装：`pip install reverse_geocoder` 或 `pip install geopy`
@@ -261,6 +263,7 @@ print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No GPU")
 ### Q6: 可以离线使用吗？
 
 是的，如果安装了 `reverse_geocoder` 包：
+
 - GeoCLIP 模型首次下载后可以离线使用
 - `reverse_geocoder` 是离线的，无需网络
 - 只有 `geopy` 需要网络连接
@@ -278,7 +281,6 @@ print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No GPU")
    ```bash
    pip install "transformers>=4.20.0,<5.0.0"
    ```
-
 2. **备选方案**：程序已包含自动兼容性补丁
    - 如果检测到 transformers 5.x，程序会自动应用 monkey patch 来修复
    - 但这种方式可能不如降级版本稳定
@@ -308,6 +310,6 @@ test_location/
 
 本项目仅供学习和研究使用。
 
----
+***
 
 **提示**：运行 `python test_demo.py` 可以查看项目介绍和演示功能。
