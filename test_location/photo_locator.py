@@ -11,12 +11,48 @@ except ImportError:
     GEOCLIP_AVAILABLE = False
     print("Warning: geoclip not installed. Run 'pip install geoclip' to install.")
 
+GEOCODER_BACKEND = None
+GEOCODER_AVAILABLE = False
+
+# 尝试多种反向地理编码后端
+# 优先级: reverse_geocoder_whl > reverse_geocoder > geopy
+
+# 1. 尝试 reverse_geocoder_whl（需要编译，最快）
 try:
     import reverse_geocoder_whl as rg
-    REVERSE_GEOCODER_AVAILABLE = True
+    GEOCODER_BACKEND = "reverse_geocoder_whl"
+    GEOCODER_AVAILABLE = True
+    print("✓ 使用 reverse_geocoder_whl 作为地理编码后端（离线，最快）")
 except ImportError:
-    REVERSE_GEOCODER_AVAILABLE = False
-    print("Warning: reverse-geocoder-whl not installed. Run 'pip install reverse-geocoder-whl' to install.")
+    pass
+
+# 2. 尝试 reverse_geocoder（纯 Python，离线）
+if not GEOCODER_AVAILABLE:
+    try:
+        import reverse_geocoder as rg
+        GEOCODER_BACKEND = "reverse_geocoder"
+        GEOCODER_AVAILABLE = True
+        print("✓ 使用 reverse_geocoder 作为地理编码后端（离线，纯 Python）")
+    except ImportError:
+        pass
+
+# 3. 尝试 geopy（需要网络，在线服务）
+if not GEOCODER_AVAILABLE:
+    try:
+        from geopy.geocoders import Nominatim
+        GEOCODER_BACKEND = "geopy"
+        GEOCODER_AVAILABLE = True
+        print("✓ 使用 geopy 作为地理编码后端（需要网络）")
+        geolocator = Nominatim(user_agent="photo_locator")
+    except ImportError:
+        pass
+
+# 如果都不可用，打印警告
+if not GEOCODER_AVAILABLE:
+    print("警告: 未找到可用的反向地理编码库。")
+    print("   - 推荐安装: pip install reverse_geocoder（离线，纯 Python）")
+    print("   - 或者: pip install geopy（需要网络）")
+    print("   - 程序将继续运行，但只能显示 GPS 坐标，无法显示国家/城市名称。")
 
 
 class PhotoLocator:
@@ -139,7 +175,7 @@ class PhotoLocator:
         Returns:
             包含国家、城市、行政区域信息的字典
         """
-        if not REVERSE_GEOCODER_AVAILABLE:
+        if not GEOCODER_AVAILABLE:
             return {
                 "country": "未知",
                 "country_code": "??",
@@ -151,23 +187,54 @@ class PhotoLocator:
             }
         
         try:
-            coordinates = (lat, lon)
-            results = rg.search([coordinates])
-            
-            if results and len(results) > 0:
-                result = results[0]
-                country_code = result.get('cc', '??')
-                country = self.COUNTRY_NAMES.get(country_code, result.get('name', '未知'))
+            # 根据不同的后端使用不同的方法
+            if GEOCODER_BACKEND in ["reverse_geocoder_whl", "reverse_geocoder"]:
+                coordinates = (lat, lon)
+                results = rg.search([coordinates])
                 
-                return {
-                    "country": country,
-                    "country_code": country_code,
-                    "city": result.get('name', '未知'),
-                    "admin1": result.get('admin1', '未知'),
-                    "admin2": result.get('admin2', '未知'),
-                    "latitude": float(result.get('lat', lat)),
-                    "longitude": float(result.get('lon', lon))
-                }
+                if results and len(results) > 0:
+                    result = results[0]
+                    country_code = result.get('cc', '??')
+                    country = self.COUNTRY_NAMES.get(country_code, result.get('name', '未知'))
+                    
+                    return {
+                        "country": country,
+                        "country_code": country_code,
+                        "city": result.get('name', '未知'),
+                        "admin1": result.get('admin1', '未知'),
+                        "admin2": result.get('admin2', '未知'),
+                        "latitude": float(result.get('lat', lat)),
+                        "longitude": float(result.get('lon', lon))
+                    }
+            
+            elif GEOCODER_BACKEND == "geopy":
+                # 使用 geopy 的 Nominatim 服务
+                location = geolocator.reverse(f"{lat}, {lon}", exactly_one=True, language='zh-CN')
+                
+                if location:
+                    address = location.raw.get('address', {})
+                    
+                    # 从地址信息中提取国家、城市等
+                    country = address.get('country', '未知')
+                    country_code = address.get('country_code', '??').upper() if address.get('country_code') else '??'
+                    
+                    # 尝试获取城市信息
+                    city = address.get('city', address.get('town', address.get('village', address.get('county', '未知'))))
+                    
+                    # 尝试获取行政区域
+                    admin1 = address.get('state', address.get('province', '未知'))
+                    admin2 = address.get('county', address.get('district', '未知'))
+                    
+                    return {
+                        "country": country,
+                        "country_code": country_code,
+                        "city": city,
+                        "admin1": admin1,
+                        "admin2": admin2,
+                        "latitude": lat,
+                        "longitude": lon
+                    }
+                    
         except Exception as e:
             print(f"反向地理编码出错: {e}")
         
